@@ -539,3 +539,223 @@ class ImporterTestCase(TestCase, BookmarkFactoryMixin, ImportTestMixin):
             import_netscape_html(test_html, user)
 
             mock_schedule_bookmarks_without_previews.assert_called_once_with(user)
+
+
+class ImporterEnhancedTestCase(TestCase, BookmarkFactoryMixin, ImportTestMixin):
+    def test_import_result_has_detailed_stats(self):
+        html_tags = [
+            BookmarkHtmlTag(href="https://example.com", title="Example"),
+            BookmarkHtmlTag(href="https://example.com/foo", title="Foo"),
+        ]
+        import_html = self.render_html(tags=html_tags)
+        result = import_netscape_html(import_html, self.get_or_create_test_user())
+
+        self.assertEqual(result.total, 2)
+        self.assertEqual(result.added, 2)
+        self.assertEqual(result.merged, 0)
+        self.assertEqual(result.skipped, 0)
+        self.assertEqual(result.failed, 0)
+        self.assertEqual(result.success, 2)
+
+    def test_import_duplicate_url_by_normalized_url(self):
+        existing_bookmark = self.setup_bookmark(url="https://example.com")
+
+        html_tags = [
+            BookmarkHtmlTag(href="https://example.com/", title="Example with trailing slash"),
+        ]
+        import_html = self.render_html(tags=html_tags)
+        result = import_netscape_html(import_html, self.get_or_create_test_user())
+
+        self.assertEqual(result.total, 1)
+        self.assertEqual(result.added, 0)
+        self.assertEqual(result.merged, 1)
+        self.assertEqual(Bookmark.objects.count(), 1)
+
+    def test_import_url_with_different_case(self):
+        existing_bookmark = self.setup_bookmark(url="https://example.com")
+
+        html_tags = [
+            BookmarkHtmlTag(href="HTTPS://EXAMPLE.COM", title="Uppercase Example"),
+        ]
+        import_html = self.render_html(tags=html_tags)
+        result = import_netscape_html(import_html, self.get_or_create_test_user())
+
+        self.assertEqual(result.total, 1)
+        self.assertEqual(result.added, 0)
+        self.assertEqual(result.merged, 1)
+        self.assertEqual(Bookmark.objects.count(), 1)
+
+    def test_import_url_with_trailing_slash_variations(self):
+        existing_bookmark = self.setup_bookmark(url="https://example.com/path/")
+
+        html_tags = [
+            BookmarkHtmlTag(href="https://example.com/path", title="No trailing slash"),
+        ]
+        import_html = self.render_html(tags=html_tags)
+        result = import_netscape_html(import_html, self.get_or_create_test_user())
+
+        self.assertEqual(result.total, 1)
+        self.assertEqual(result.added, 0)
+        self.assertEqual(result.merged, 1)
+        self.assertEqual(Bookmark.objects.count(), 1)
+
+    def test_import_url_with_different_query_param_order(self):
+        existing_bookmark = self.setup_bookmark(url="https://example.com?a=1&b=2")
+
+        html_tags = [
+            BookmarkHtmlTag(href="https://example.com?b=2&a=1", title="Different param order"),
+        ]
+        import_html = self.render_html(tags=html_tags)
+        result = import_netscape_html(import_html, self.get_or_create_test_user())
+
+        self.assertEqual(result.total, 1)
+        self.assertEqual(result.added, 0)
+        self.assertEqual(result.merged, 1)
+        self.assertEqual(Bookmark.objects.count(), 1)
+
+    def test_merge_tags_on_duplicate_import(self):
+        tag1 = self.setup_tag(name="tag1")
+        existing_bookmark = self.setup_bookmark(url="https://example.com", tags=[tag1])
+
+        html_tags = [
+            BookmarkHtmlTag(href="https://example.com", tags="tag2, tag3"),
+        ]
+        import_html = self.render_html(tags=html_tags)
+        result = import_netscape_html(import_html, self.get_or_create_test_user())
+
+        self.assertEqual(result.merged, 1)
+        self.assertEqual(Bookmark.objects.count(), 1)
+
+        bookmark = Bookmark.objects.get(url="https://example.com")
+        tag_names = [tag.name for tag in bookmark.tags.all()]
+        self.assertIn("tag1", tag_names)
+        self.assertIn("tag2", tag_names)
+        self.assertIn("tag3", tag_names)
+
+    def test_preserve_existing_title_on_merge(self):
+        self.setup_bookmark(url="https://example.com", title="Original Title")
+
+        html_tags = [
+            BookmarkHtmlTag(href="https://example.com", title="New Title"),
+        ]
+        import_html = self.render_html(tags=html_tags)
+        import_netscape_html(import_html, self.get_or_create_test_user())
+
+        bookmark = Bookmark.objects.get(url_normalized="https://example.com")
+        self.assertEqual(bookmark.title, "Original Title")
+
+    def test_preserve_existing_description_on_merge(self):
+        self.setup_bookmark(url="https://example.com", description="Original Description")
+
+        html_tags = [
+            BookmarkHtmlTag(href="https://example.com", description="New Description"),
+        ]
+        import_html = self.render_html(tags=html_tags)
+        import_netscape_html(import_html, self.get_or_create_test_user())
+
+        bookmark = Bookmark.objects.get(url_normalized="https://example.com")
+        self.assertEqual(bookmark.description, "Original Description")
+
+    def test_preserve_existing_notes_on_merge(self):
+        self.setup_bookmark(url="https://example.com", notes="Original Notes")
+
+        test_html = self.render_html(
+            tags_html="""
+            <DT><A HREF="https://example.com">Example</A>
+            <DD>Description[linkding-notes]New Notes[/linkding-notes]
+        """
+        )
+        import_netscape_html(test_html, self.get_or_create_test_user())
+
+        bookmark = Bookmark.objects.get(url_normalized="https://example.com")
+        self.assertEqual(bookmark.notes, "Original Notes")
+
+    def test_preserve_existing_unread_status_on_merge(self):
+        self.setup_bookmark(url="https://example.com", unread=True)
+
+        html_tags = [
+            BookmarkHtmlTag(href="https://example.com", to_read=False),
+        ]
+        import_html = self.render_html(tags=html_tags)
+        import_netscape_html(import_html, self.get_or_create_test_user())
+
+        bookmark = Bookmark.objects.get(url_normalized="https://example.com")
+        self.assertTrue(bookmark.unread)
+
+    def test_preserve_existing_read_status_on_merge(self):
+        self.setup_bookmark(url="https://example.com", unread=False)
+
+        html_tags = [
+            BookmarkHtmlTag(href="https://example.com", to_read=True),
+        ]
+        import_html = self.render_html(tags=html_tags)
+        import_netscape_html(import_html, self.get_or_create_test_user())
+
+        bookmark = Bookmark.objects.get(url_normalized="https://example.com")
+        self.assertFalse(bookmark.unread)
+
+    def test_skip_empty_urls(self):
+        html_tags = [
+            BookmarkHtmlTag(href="https://example.com", title="Valid"),
+            BookmarkHtmlTag(href="", title="Empty URL"),
+            BookmarkHtmlTag(href="  ", title="Whitespace URL"),
+        ]
+        import_html = self.render_html(tags=html_tags)
+        result = import_netscape_html(import_html, self.get_or_create_test_user())
+
+        self.assertEqual(result.total, 3)
+        self.assertEqual(result.added, 1)
+        self.assertEqual(result.skipped, 2)
+        self.assertEqual(Bookmark.objects.count(), 1)
+
+    def test_skip_invalid_urls(self):
+        html_tags = [
+            BookmarkHtmlTag(href="https://example.com", title="Valid"),
+            BookmarkHtmlTag(href="not-a-valid-url", title="Invalid URL"),
+            BookmarkHtmlTag(href="http://", title="Missing domain"),
+        ]
+        import_html = self.render_html(tags=html_tags)
+        result = import_netscape_html(import_html, self.get_or_create_test_user())
+
+        self.assertEqual(result.total, 3)
+        self.assertEqual(result.added, 1)
+        self.assertEqual(result.failed, 2)
+        self.assertEqual(Bookmark.objects.count(), 1)
+
+    def test_mixed_import_scenario(self):
+        tag1 = self.setup_tag(name="existing-tag")
+        self.setup_bookmark(url="https://existing.com", title="Existing", tags=[tag1], unread=True)
+
+        html_tags = [
+            BookmarkHtmlTag(href="https://existing.com/", tags="new-tag"),
+            BookmarkHtmlTag(href="https://new.com", title="New Bookmark", tags="new-tag2"),
+            BookmarkHtmlTag(href="", title="Empty"),
+            BookmarkHtmlTag(href="invalid", title="Invalid"),
+        ]
+        import_html = self.render_html(tags=html_tags)
+        result = import_netscape_html(import_html, self.get_or_create_test_user())
+
+        self.assertEqual(result.total, 4)
+        self.assertEqual(result.added, 1)
+        self.assertEqual(result.merged, 1)
+        self.assertEqual(result.skipped, 1)
+        self.assertEqual(result.failed, 1)
+        self.assertEqual(result.success, 2)
+        self.assertEqual(Bookmark.objects.count(), 2)
+
+        existing_bookmark = Bookmark.objects.get(url_normalized="https://existing.com")
+        self.assertEqual(existing_bookmark.title, "Existing")
+        self.assertTrue(existing_bookmark.unread)
+        tag_names = [tag.name for tag in existing_bookmark.tags.all()]
+        self.assertIn("existing-tag", tag_names)
+        self.assertIn("new-tag", tag_names)
+
+    def test_import_result_errors_list(self):
+        html_tags = [
+            BookmarkHtmlTag(href="", title="Empty"),
+            BookmarkHtmlTag(href="invalid-url", title="Invalid"),
+        ]
+        import_html = self.render_html(tags=html_tags)
+        result = import_netscape_html(import_html, self.get_or_create_test_user())
+
+        self.assertEqual(len(result.errors), 2)
