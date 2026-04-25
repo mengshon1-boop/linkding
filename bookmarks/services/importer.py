@@ -1,4 +1,5 @@
 import logging
+from collections import defaultdict
 from dataclasses import dataclass, field
 
 from django.contrib.auth.models import User
@@ -144,65 +145,77 @@ def _import_batch(
     tag_cache: TagCache,
     result: ImportResult,
 ):
-    batch_normalized_urls = [
-        normalize_url(bookmark.href) for bookmark in netscape_bookmarks
-    ]
+    bookmarks_by_normalized_url = defaultdict(list)
+    for netscape_bookmark in netscape_bookmarks:
+        result.total = result.total + 1
+        normalized_url = normalize_url(netscape_bookmark.href)
+        if not normalized_url:
+            result.skipped = result.skipped + 1
+            result.errors.append(f"Skipped empty or invalid URL: {netscape_bookmark.href}")
+            continue
+        bookmarks_by_normalized_url[normalized_url].append(netscape_bookmark)
+
+    all_normalized_urls = list(bookmarks_by_normalized_url.keys())
 
     existing_bookmarks = Bookmark.objects.filter(
-        owner=user, url_normalized__in=batch_normalized_urls
+        owner=user, url_normalized__in=all_normalized_urls
     )
 
-    existing_bookmarks_by_normalized_url = {
+    existing_bookmarks_map = {
         bookmark.url_normalized: bookmark for bookmark in existing_bookmarks
     }
 
     bookmarks_to_create = []
     bookmarks_to_update = []
-    processed_bookmarks_map = {}
+    final_processed_map = {}
+    all_tag_names_to_assign = defaultdict(list)
 
-    for netscape_bookmark in netscape_bookmarks:
-        result.total = result.total + 1
+    for normalized_url, netscape_bookmark_list in bookmarks_by_normalized_url.items():
         try:
-            normalized_url = normalize_url(netscape_bookmark.href)
+            existing_bookmark = existing_bookmarks_map.get(normalized_url)
 
-            if not normalized_url:
-                result.skipped = result.skipped + 1
-                result.errors.append(f"Skipped empty or invalid URL: {netscape_bookmark.href}")
-                continue
-
-            existing_bookmark = existing_bookmarks_by_normalized_url.get(normalized_url)
-
-            if not existing_bookmark:
-                bookmark = Bookmark(owner=user)
-                is_update = False
-            else:
+            if existing_bookmark:
                 bookmark = existing_bookmark
                 is_update = True
-
-            _copy_bookmark_data(netscape_bookmark, bookmark, options, is_update)
+                first_netscape_bookmark = netscape_bookmark_list[0]
+                _copy_bookmark_data(first_netscape_bookmark, bookmark, options, is_update)
+            else:
+                bookmark = Bookmark(owner=user)
+                is_update = False
+                first_netscape_bookmark = netscape_bookmark_list[0]
+                _copy_bookmark_data(first_netscape_bookmark, bookmark, options, is_update)
 
             bookmark.clean_fields(exclude=["owner"])
 
-            processed_bookmarks_map[normalized_url] = {
+            all_tags = []
+            for nb in netscape_bookmark_list:
+                all_tags.extend(nb.tag_names)
+            all_tag_names_to_assign[normalized_url] = list(set(all_tags))
+
+            final_processed_map[normalized_url] = {
                 "bookmark": bookmark,
                 "is_update": is_update,
-                "netscape_bookmark": netscape_bookmark,
+                "netscape_bookmark_list": netscape_bookmark_list,
             }
 
             if is_update:
                 bookmarks_to_update.append(bookmark)
-                result.merged = result.merged + 1
+                merge_count = len(netscape_bookmark_list) - 1
+                result.merged = result.merged + 1 + merge_count
             else:
                 bookmarks_to_create.append(bookmark)
                 result.added = result.added + 1
+                merge_count = len(netscape_bookmark_list) - 1
+                result.merged = result.merged + merge_count
 
         except Exception as e:
-            shortened_bookmark_tag_str = str(netscape_bookmark)[:100] + "..."
-            logging.exception("Error importing bookmark: " + shortened_bookmark_tag_str)
-            result.failed = result.failed + 1
-            result.errors.append(
-                f"Failed to import {shortened_bookmark_tag_str}: {str(e)}"
-            )
+            for nb in netscape_bookmark_list:
+                shortened_bookmark_tag_str = str(nb)[:100] + "..."
+                logging.exception("Error importing bookmark: " + shortened_bookmark_tag_str)
+                result.failed = result.failed + 1
+                result.errors.append(
+                    f"Failed to import {shortened_bookmark_tag_str}: {str(e)}"
+                )
 
     fields_to_update = [
         "url",
@@ -219,30 +232,27 @@ def _import_batch(
     if bookmarks_to_create:
         Bookmark.objects.bulk_create(bookmarks_to_create)
 
-    all_normalized_urls = list(processed_bookmarks_map.keys())
-    all_bookmarks = Bookmark.objects.filter(
+    saved_bookmarks = Bookmark.objects.filter(
         owner=user, url_normalized__in=all_normalized_urls
     )
 
-    bookmarks_by_normalized_url = {
-        bookmark.url_normalized: bookmark for bookmark in all_bookmarks
+    saved_bookmarks_map = {
+        bookmark.url_normalized: bookmark for bookmark in saved_bookmarks
     }
 
     BookmarkToTagRelationShip = Bookmark.tags.through
     relationships = []
 
-    for normalized_url, data in processed_bookmarks_map.items():
-        netscape_bookmark = data["netscape_bookmark"]
-        bookmark = bookmarks_by_normalized_url.get(normalized_url)
+    for normalized_url, tag_names in all_tag_names_to_assign.items():
+        bookmark = saved_bookmarks_map.get(normalized_url)
 
         if not bookmark:
-            shortened_bookmark_tag_str = str(netscape_bookmark)[:100] + "..."
             logging.warning(
-                f"Failed to assign tags to the bookmark: {shortened_bookmark_tag_str}. Could not find bookmark by normalized URL."
+                f"Failed to assign tags. Could not find bookmark by normalized URL: {normalized_url}"
             )
             continue
 
-        tags = tag_cache.get_all(netscape_bookmark.tag_names)
+        tags = tag_cache.get_all(tag_names)
         for tag in tags:
             relationships.append(BookmarkToTagRelationShip(bookmark=bookmark, tag=tag))
 
