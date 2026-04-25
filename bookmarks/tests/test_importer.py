@@ -263,6 +263,70 @@ class ImporterTestCase(TestCase, BookmarkFactoryMixin, ImportTestMixin):
             self.assertEqual(BookmarkToTagRelationShip.objects.count(), 0)
             mock_bulk_create.assert_not_called()
 
+    def test_empty_url_with_tags_does_not_create_orphan_tags(self):
+        html_tags = [
+            BookmarkHtmlTag(href="https://valid.com", title="Valid", tags="valid-tag"),
+            BookmarkHtmlTag(href="", title="Empty URL", tags="empty-tag"),
+        ]
+        import_html = self.render_html(tags=html_tags)
+        result = import_netscape_html(import_html, self.get_or_create_test_user())
+
+        self.assertEqual(result.added, 1)
+        self.assertEqual(result.skipped, 1)
+
+        tag_names = [tag.name for tag in Tag.objects.all()]
+        self.assertIn("valid-tag", tag_names)
+        self.assertNotIn("empty-tag", tag_names)
+
+    def test_invalid_url_with_tags_does_not_create_orphan_tags(self):
+        html_tags = [
+            BookmarkHtmlTag(href="https://valid.com", title="Valid", tags="valid-tag"),
+            BookmarkHtmlTag(href="invalid-url", title="Invalid URL", tags="invalid-tag"),
+        ]
+        import_html = self.render_html(tags=html_tags)
+        result = import_netscape_html(import_html, self.get_or_create_test_user())
+
+        self.assertEqual(result.added, 1)
+        self.assertEqual(result.failed, 1)
+
+        tag_names = [tag.name for tag in Tag.objects.all()]
+        self.assertIn("valid-tag", tag_names)
+        self.assertNotIn("invalid-tag", tag_names)
+
+    def test_only_valid_bookmarks_get_tags_created(self):
+        html_tags = [
+            BookmarkHtmlTag(href="https://valid1.com", tags="tag1"),
+            BookmarkHtmlTag(href="", tags="empty-tag"),
+            BookmarkHtmlTag(href="https://valid2.com", tags="tag2"),
+            BookmarkHtmlTag(href="invalid", tags="invalid-tag"),
+            BookmarkHtmlTag(href="https://valid3.com", tags="tag3"),
+        ]
+        import_html = self.render_html(tags=html_tags)
+        import_netscape_html(import_html, self.get_or_create_test_user())
+
+        tag_names = [tag.name for tag in Tag.objects.all()]
+        self.assertIn("tag1", tag_names)
+        self.assertIn("tag2", tag_names)
+        self.assertIn("tag3", tag_names)
+        self.assertNotIn("empty-tag", tag_names)
+        self.assertNotIn("invalid-tag", tag_names)
+
+    def test_duplicate_urls_in_same_html_share_tags(self):
+        html_tags = [
+            BookmarkHtmlTag(href="https://example.com", tags="tag1"),
+            BookmarkHtmlTag(href="https://example.com/", tags="tag2"),
+        ]
+        import_html = self.render_html(tags=html_tags)
+        result = import_netscape_html(import_html, self.get_or_create_test_user())
+
+        self.assertEqual(result.added, 1)
+        self.assertEqual(result.merged, 1)
+
+        bookmark = Bookmark.objects.get(url_normalized="https://example.com")
+        tag_names = [tag.name for tag in bookmark.tags.all()]
+        self.assertIn("tag1", tag_names)
+        self.assertIn("tag2", tag_names)
+
     def test_import_tags(self):
         html_tags = [
             BookmarkHtmlTag(href="https://example.com", tags="tag1"),

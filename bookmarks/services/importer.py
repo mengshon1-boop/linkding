@@ -102,12 +102,24 @@ def import_netscape_html(
 
 
 def _create_missing_tags(netscape_bookmarks: list[NetscapeBookmark], user: User):
+    from django.core.exceptions import ValidationError
+    from bookmarks.validators import BookmarkURLValidator
+
+    url_validator = BookmarkURLValidator()
     tag_cache = TagCache(user)
     tags_to_create = []
 
     for netscape_bookmark in netscape_bookmarks:
+        normalized_url = normalize_url(netscape_bookmark.href)
+        if not normalized_url:
+            continue
+
+        try:
+            url_validator(netscape_bookmark.href)
+        except ValidationError:
+            continue
+
         for tag_name in netscape_bookmark.tag_names:
-            # Skip tag names that exceed the maximum allowed length
             if len(tag_name) > 64:
                 logger.warning(
                     f"Ignoring tag '{tag_name}' (length {len(tag_name)}) as it exceeds maximum length of 64 characters"
