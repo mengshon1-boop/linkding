@@ -255,7 +255,18 @@ def bookmark_import(request: HttpRequest):
     try:
         content = import_file.read().decode()
         result = importer.import_netscape_html(content, request.user, import_options)
-        success_msg = str(result.success) + " bookmarks were successfully imported."
+        success_parts = []
+        if result.added > 0:
+            success_parts.append(f"{result.added} added")
+        if result.merged > 0:
+            success_parts.append(f"{result.merged} merged")
+        if result.skipped > 0:
+            success_parts.append(f"{result.skipped} skipped")
+        
+        if success_parts:
+            success_msg = "Bookmarks imported: " + ", ".join(success_parts) + "."
+        else:
+            success_msg = "No bookmarks were imported."
         messages.success(request, success_msg, "settings_success_message")
         if result.failed > 0:
             err_msg = (
