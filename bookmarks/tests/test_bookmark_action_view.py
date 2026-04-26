@@ -1101,3 +1101,211 @@ class BookmarkActionViewTestCase(
         self.assertInvisibleBookmarks(response, fixture["active"] + fixture["archived"])
         self.assertVisibleTags(response, visible_tags)
         self.assertInvisibleTags(response, invisible_tags)
+
+
+class BulkEditValidationTestCase(
+    TestCase, BookmarkFactoryMixin, BookmarkListTestMixin
+):
+    def setUp(self) -> None:
+        user = self.get_or_create_test_user()
+        self.client.force_login(user)
+
+    def test_bulk_tag_respects_search_filter(self):
+        foo_bookmarks = self.setup_numbered_bookmarks(3, prefix="foo")
+        bar_bookmarks = self.setup_numbered_bookmarks(3, prefix="bar")
+        tag = self.setup_tag(name="newtag")
+
+        self.client.post(
+            reverse("linkding:bookmarks.index.action") + "?q=foo",
+            {
+                "bulk_action": ["bulk_tag"],
+                "bulk_execute": [""],
+                "bulk_tag_string": [tag.name],
+                "bookmark_id": [str(b.id) for b in foo_bookmarks],
+            },
+        )
+
+        for bookmark in foo_bookmarks:
+            bookmark.refresh_from_db()
+            self.assertIn(tag, bookmark.tags.all())
+
+        for bookmark in bar_bookmarks:
+            bookmark.refresh_from_db()
+            self.assertNotIn(tag, bookmark.tags.all())
+
+    def test_bulk_tag_respects_tag_filter(self):
+        tag1 = self.setup_tag(name="tag1")
+        tag2 = self.setup_tag(name="tag2")
+        new_tag = self.setup_tag(name="newtag")
+        bookmarks_with_tag1 = self.setup_numbered_bookmarks(3, prefix="tagged1", with_tags=True)
+        bookmarks_with_tag2 = self.setup_numbered_bookmarks(3, prefix="tagged2", with_tags=True)
+        
+        for b in bookmarks_with_tag1:
+            b.tags.add(tag1)
+            b.save()
+        for b in bookmarks_with_tag2:
+            b.tags.add(tag2)
+            b.save()
+
+        self.client.post(
+            reverse("linkding:bookmarks.index.action") + f"?q=%23{tag1.name}",
+            {
+                "bulk_action": ["bulk_tag"],
+                "bulk_execute": [""],
+                "bulk_tag_string": [new_tag.name],
+                "bookmark_id": [str(b.id) for b in bookmarks_with_tag1],
+            },
+        )
+
+        for bookmark in bookmarks_with_tag1:
+            bookmark.refresh_from_db()
+            self.assertIn(new_tag, bookmark.tags.all())
+
+        for bookmark in bookmarks_with_tag2:
+            bookmark.refresh_from_db()
+            self.assertNotIn(new_tag, bookmark.tags.all())
+
+    def test_bulk_untag_respects_search_filter(self):
+        tag = self.setup_tag(name="testtag")
+        foo_bookmarks = self.setup_numbered_bookmarks(3, prefix="foo")
+        bar_bookmarks = self.setup_numbered_bookmarks(3, prefix="bar")
+        
+        for b in foo_bookmarks + bar_bookmarks:
+            b.tags.add(tag)
+            b.save()
+
+        self.client.post(
+            reverse("linkding:bookmarks.index.action") + "?q=foo",
+            {
+                "bulk_action": ["bulk_untag"],
+                "bulk_execute": [""],
+                "bulk_tag_string": [tag.name],
+                "bookmark_id": [str(b.id) for b in foo_bookmarks],
+            },
+        )
+
+        for bookmark in foo_bookmarks:
+            bookmark.refresh_from_db()
+            self.assertNotIn(tag, bookmark.tags.all())
+
+        for bookmark in bar_bookmarks:
+            bookmark.refresh_from_db()
+            self.assertIn(tag, bookmark.tags.all())
+
+    def test_bulk_edit_only_affects_selected_bookmarks_in_pagination(self):
+        all_bookmarks = self.setup_numbered_bookmarks(10)
+        tag = self.setup_tag(name="newtag")
+        
+        page1_bookmarks = all_bookmarks[:5]
+        page2_bookmarks = all_bookmarks[5:]
+
+        self.client.post(
+            reverse("linkding:bookmarks.index.action") + "?page=1",
+            {
+                "bulk_action": ["bulk_tag"],
+                "bulk_execute": [""],
+                "bulk_tag_string": [tag.name],
+                "bookmark_id": [str(b.id) for b in page1_bookmarks],
+            },
+        )
+
+        for bookmark in page1_bookmarks:
+            bookmark.refresh_from_db()
+            self.assertIn(tag, bookmark.tags.all())
+
+        for bookmark in page2_bookmarks:
+            bookmark.refresh_from_db()
+            self.assertNotIn(tag, bookmark.tags.all())
+
+    def test_bulk_edit_ignores_ids_outside_current_filter(self):
+        visible_bookmarks = self.setup_numbered_bookmarks(3, prefix="visible")
+        hidden_bookmarks = self.setup_numbered_bookmarks(3, prefix="hidden")
+        tag = self.setup_tag(name="newtag")
+
+        self.client.post(
+            reverse("linkding:bookmarks.index.action") + "?q=visible",
+            {
+                "bulk_action": ["bulk_tag"],
+                "bulk_execute": [""],
+                "bulk_tag_string": [tag.name],
+                "bookmark_id": [str(b.id) for b in visible_bookmarks + hidden_bookmarks],
+            },
+        )
+
+        for bookmark in visible_bookmarks:
+            bookmark.refresh_from_db()
+            self.assertIn(tag, bookmark.tags.all())
+
+        for bookmark in hidden_bookmarks:
+            bookmark.refresh_from_db()
+            self.assertNotIn(tag, bookmark.tags.all())
+
+    def test_bulk_select_across_respects_search_filter(self):
+        foo_bookmarks = self.setup_numbered_bookmarks(3, prefix="foo")
+        bar_bookmarks = self.setup_numbered_bookmarks(3, prefix="bar")
+
+        self.client.post(
+            reverse("linkding:bookmarks.index.action") + "?q=foo",
+            {
+                "bulk_action": ["bulk_delete"],
+                "bulk_execute": [""],
+                "bulk_select_across": ["on"],
+            },
+        )
+
+        self.assertEqual(3, Bookmark.objects.count())
+        for bookmark in bar_bookmarks:
+            self.assertTrue(Bookmark.objects.filter(id=bookmark.id).exists())
+
+    def test_bulk_edit_shows_success_message(self):
+        bookmarks = self.setup_numbered_bookmarks(3)
+        tag = self.setup_tag(name="newtag")
+
+        response = self.client.post(
+            reverse("linkding:bookmarks.index.action"),
+            {
+                "bulk_action": ["bulk_tag"],
+                "bulk_execute": [""],
+                "bulk_tag_string": [tag.name],
+                "bookmark_id": [str(b.id) for b in bookmarks],
+            },
+            follow=True,
+        )
+
+        self.assertContains(response, "Added tags to 3 bookmarks.")
+
+    def test_bulk_edit_shows_correct_single_message(self):
+        bookmark = self.setup_bookmark()
+        tag = self.setup_tag(name="newtag")
+
+        response = self.client.post(
+            reverse("linkding:bookmarks.index.action"),
+            {
+                "bulk_action": ["bulk_tag"],
+                "bulk_execute": [""],
+                "bulk_tag_string": [tag.name],
+                "bookmark_id": [str(bookmark.id)],
+            },
+            follow=True,
+        )
+
+        self.assertContains(response, "Added tags to 1 bookmark.")
+
+    def test_bulk_edit_with_invalid_ids_is_safe(self):
+        valid_bookmarks = self.setup_numbered_bookmarks(2)
+        tag = self.setup_tag(name="newtag")
+        invalid_ids = ["999999", "abc", "0", "-1"]
+
+        self.client.post(
+            reverse("linkding:bookmarks.index.action"),
+            {
+                "bulk_action": ["bulk_tag"],
+                "bulk_execute": [""],
+                "bulk_tag_string": [tag.name],
+                "bookmark_id": [str(b.id) for b in valid_bookmarks] + invalid_ids,
+            },
+        )
+
+        for bookmark in valid_bookmarks:
+            bookmark.refresh_from_db()
+            self.assertIn(tag, bookmark.tags.all())
