@@ -306,3 +306,45 @@ class BookmarkNewViewTestCase(TestCase, BookmarkFactoryMixin):
             '<input type="checkbox" name="shared" id="id_shared" checked="" aria-describedby="id_shared_help">',
             html,
         )
+
+    def test_should_normalize_url_with_different_case(self):
+        form_data = self.create_form_data({"url": "HTTPS://EXAMPLE.COM/PATH?QUERY=1"})
+
+        response = self.client.post(reverse("linkding:bookmarks.new"), form_data)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Bookmark.objects.count(), 1)
+        bookmark = Bookmark.objects.first()
+        self.assertEqual(bookmark.url_normalized, "https://example.com/path?query=1")
+
+    def test_should_update_existing_bookmark_with_duplicate_normalized_url(self):
+        original_bookmark = self.setup_bookmark(url="https://example.com/path")
+
+        form_data = self.create_form_data({
+            "url": "HTTPS://EXAMPLE.COM/PATH",
+            "title": "Updated Title"
+        })
+
+        response = self.client.post(reverse("linkding:bookmarks.new"), form_data)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Bookmark.objects.count(), 1)
+        bookmark = Bookmark.objects.first()
+        self.assertEqual(bookmark.id, original_bookmark.id)
+        self.assertEqual(bookmark.title, "Updated Title")
+
+    def test_should_deduplicate_tags(self):
+        form_data = self.create_form_data({
+            "url": "https://example.com/",
+            "tag_string": "tag1 Tag1 TAG1 tag2"
+        })
+
+        response = self.client.post(reverse("linkding:bookmarks.new"), form_data)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Bookmark.objects.count(), 1)
+        bookmark = Bookmark.objects.first()
+        tag_names = [tag.name for tag in bookmark.tags.all()]
+        self.assertEqual(len(tag_names), 2)
+        self.assertIn("tag1", tag_names)
+        self.assertIn("tag2", tag_names)

@@ -1,4 +1,6 @@
 import logging
+from dataclasses import dataclass, field
+from typing import Optional
 
 from django.utils import timezone
 
@@ -9,13 +11,53 @@ from bookmarks.services.tags import get_or_create_tags
 logger = logging.getLogger(__name__)
 
 
-def create_bookmark(
+@dataclass
+class BookmarkCreateContext:
+    url: str
+    title: str = ""
+    description: str = ""
+    notes: str = ""
+    is_archived: bool = False
+    unread: Optional[bool] = None
+    shared: Optional[bool] = None
+    tag_names: list[str] = field(default_factory=list)
+    date_added: Optional[timezone.datetime] = None
+    date_modified: Optional[timezone.datetime] = None
+
+
+@dataclass
+class BookmarkUpdateContext:
+    url: Optional[str] = None
+    title: Optional[str] = None
+    description: Optional[str] = None
+    notes: Optional[str] = None
+    is_archived: Optional[bool] = None
+    unread: Optional[bool] = None
+    shared: Optional[bool] = None
+    tag_names: Optional[list[str]] = None
+
+
+@dataclass
+class BookmarkCreateOptions:
+    disable_html_snapshot: bool = False
+    fetch_metadata: bool = False
+    use_profile_defaults: bool = False
+
+
+def _apply_profile_defaults(bookmark: Bookmark, user: User):
+    if bookmark.unread is None:
+        bookmark.unread = user.profile.default_mark_unread
+    if bookmark.shared is None:
+        bookmark.shared = user.profile.default_mark_shared
+
+
+def _create_bookmark_internal(
     bookmark: Bookmark,
     tag_string: str,
     current_user: User,
     disable_html_snapshot: bool = False,
+    fetch_metadata: bool = False,
 ):
-    # If URL is already bookmarked, then update it
     existing_bookmark: Bookmark = Bookmark.query_existing(
         current_user, bookmark.url
     ).first()
@@ -24,32 +66,87 @@ def create_bookmark(
         _merge_bookmark_data(bookmark, existing_bookmark)
         return update_bookmark(existing_bookmark, tag_string, current_user)
 
-    # Set currently logged in user as owner
     bookmark.owner = current_user
-    # Set dates only if not already provided
-    # This allows to sync existing dates through the REST API for example
     if not bookmark.date_added:
         bookmark.date_added = timezone.now()
     if not bookmark.date_modified:
         bookmark.date_modified = timezone.now()
     bookmark.save()
-    # Update tag list
     _update_bookmark_tags(bookmark, tag_string, current_user)
     bookmark.save()
-    # Create snapshot on web archive
     tasks.create_web_archive_snapshot(current_user, bookmark, False)
-    # Load favicon
     tasks.load_favicon(current_user, bookmark)
-    # Load preview image
     tasks.load_preview_image(current_user, bookmark)
-    # Create HTML snapshot
     if (
         current_user.profile.enable_automatic_html_snapshots
         and not disable_html_snapshot
     ):
         tasks.create_html_snapshot(bookmark)
 
+    if fetch_metadata:
+        enhance_with_website_metadata(bookmark)
+
     return bookmark
+
+
+def create_bookmark_from_context(
+    context: BookmarkCreateContext,
+    current_user: User,
+    options: Optional[BookmarkCreateOptions] = None,
+) -> Bookmark:
+    if options is None:
+        options = BookmarkCreateOptions()
+
+    tag_string = ",".join(context.tag_names)
+
+    bookmark = Bookmark(
+        url=context.url,
+        title=context.title,
+        description=context.description,
+        notes=context.notes,
+        is_archived=context.is_archived,
+    )
+
+    if context.unread is not None:
+        bookmark.unread = context.unread
+    if context.shared is not None:
+        bookmark.shared = context.shared
+
+    if context.date_added:
+        bookmark.date_added = context.date_added
+    if context.date_modified:
+        bookmark.date_modified = context.date_modified
+
+    if options.use_profile_defaults:
+        _apply_profile_defaults(bookmark, current_user)
+    else:
+        if bookmark.unread is None:
+            bookmark.unread = False
+        if bookmark.shared is None:
+            bookmark.shared = False
+
+    return _create_bookmark_internal(
+        bookmark,
+        tag_string,
+        current_user,
+        disable_html_snapshot=options.disable_html_snapshot,
+        fetch_metadata=options.fetch_metadata,
+    )
+
+
+def create_bookmark(
+    bookmark: Bookmark,
+    tag_string: str,
+    current_user: User,
+    disable_html_snapshot: bool = False,
+):
+    return _create_bookmark_internal(
+        bookmark,
+        tag_string,
+        current_user,
+        disable_html_snapshot=disable_html_snapshot,
+        fetch_metadata=False,
+    )
 
 
 def update_bookmark(bookmark: Bookmark, tag_string, current_user: User):
