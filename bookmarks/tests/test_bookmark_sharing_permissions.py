@@ -11,6 +11,21 @@ from bookmarks.tests.helpers import (
 )
 
 
+PUBLIC_FIELDS = ["id", "url", "title", "description", "tag_names", "date_added"]
+PRIVATE_FIELDS = [
+    "notes",
+    "unread",
+    "is_archived",
+    "shared",
+    "date_modified",
+    "web_archive_snapshot_url",
+    "favicon_url",
+    "preview_image_url",
+    "website_title",
+    "website_description",
+]
+
+
 class SharedBookmarkPermissionsTestCase(
     TestCase, BookmarkFactoryMixin, BookmarkListTestMixin, HtmlTestMixin
 ):
@@ -65,6 +80,7 @@ class SharedBookmarkPermissionsTestCase(
     def test_guest_sees_only_public_fields_in_shared_bookmark_list(self):
         response = self.client.get(reverse("linkding:bookmarks.shared"))
         html = response.content.decode()
+        soup = self.make_soup(html)
 
         self.assertContains(response, self.shared_bookmark.title)
         self.assertContains(response, self.shared_bookmark.url)
@@ -72,12 +88,15 @@ class SharedBookmarkPermissionsTestCase(
         self.assertContains(response, "sharedtag")
 
         self.assertNotContains(response, "Private notes")
-        self.assertNotContains(response, 'class="unread"')
+        bookmark_item = soup.select_one('li[data-bookmark-id="{}"]'.format(self.shared_bookmark.id))
+        self.assertIsNotNone(bookmark_item)
+        self.assertNotIn("unread", bookmark_item.get("class", []))
 
     def test_guest_cannot_see_shared_bookmark_notes_in_details(self):
         url = reverse("linkding:bookmarks.shared") + f"?details={self.shared_bookmark.id}"
         response = self.client.get(url, headers={"Turbo-Frame": "details-modal"})
         html = response.content.decode()
+        soup = self.make_soup(html)
 
         self.assertContains(response, self.shared_bookmark.title)
         self.assertContains(response, self.shared_bookmark.url)
@@ -86,6 +105,15 @@ class SharedBookmarkPermissionsTestCase(
 
         self.assertNotContains(response, "Private notes")
         self.assertNotContains(response, "Files")
+        self.assertNotContains(response, "Status")
+        self.assertNotContains(response, "Internet Archive")
+        self.assertNotContains(response, "Reader mode")
+
+        favicon_imgs = soup.select('img.favicon')
+        self.assertEqual(len(favicon_imgs), 0)
+
+        preview_imgs = soup.select('.preview-image')
+        self.assertEqual(len(preview_imgs), 0)
 
     def test_logged_in_non_owner_cannot_see_unshared_bookmark_in_list(self):
         self.client.force_login(self.other_user)
@@ -103,6 +131,7 @@ class SharedBookmarkPermissionsTestCase(
         self.client.force_login(self.other_user)
         response = self.client.get(reverse("linkding:bookmarks.shared"))
         html = response.content.decode()
+        soup = self.make_soup(html)
 
         self.assertContains(response, self.shared_bookmark.title)
         self.assertContains(response, self.shared_bookmark.url)
@@ -110,13 +139,16 @@ class SharedBookmarkPermissionsTestCase(
         self.assertContains(response, "sharedtag")
 
         self.assertNotContains(response, "Private notes")
-        self.assertNotContains(response, 'class="unread"')
+        bookmark_item = soup.select_one('li[data-bookmark-id="{}"]'.format(self.shared_bookmark.id))
+        self.assertIsNotNone(bookmark_item)
+        self.assertNotIn("unread", bookmark_item.get("class", []))
 
     def test_logged_in_non_owner_cannot_see_shared_bookmark_notes_in_details(self):
         self.client.force_login(self.other_user)
         url = reverse("linkding:bookmarks.shared") + f"?details={self.shared_bookmark.id}"
         response = self.client.get(url, headers={"Turbo-Frame": "details-modal"})
         html = response.content.decode()
+        soup = self.make_soup(html)
 
         self.assertContains(response, self.shared_bookmark.title)
         self.assertContains(response, self.shared_bookmark.url)
@@ -125,6 +157,15 @@ class SharedBookmarkPermissionsTestCase(
 
         self.assertNotContains(response, "Private notes")
         self.assertNotContains(response, "Files")
+        self.assertNotContains(response, "Status")
+        self.assertNotContains(response, "Internet Archive")
+        self.assertNotContains(response, "Reader mode")
+
+        favicon_imgs = soup.select('img.favicon')
+        self.assertEqual(len(favicon_imgs), 0)
+
+        preview_imgs = soup.select('.preview-image')
+        self.assertEqual(len(preview_imgs), 0)
 
     def test_owner_sees_all_fields_in_shared_bookmark(self):
         self.client.force_login(self.owner)
@@ -134,7 +175,7 @@ class SharedBookmarkPermissionsTestCase(
 
         self.assertContains(response, self.shared_bookmark.title)
         self.assertContains(response, "Private notes")
-        
+
         bookmark_item = soup.select_one('li[data-bookmark-id="{}"]'.format(self.shared_bookmark.id))
         self.assertIsNotNone(bookmark_item)
         self.assertIn("unread", bookmark_item.get("class", []))
@@ -191,21 +232,11 @@ class SharedBookmarkApiPermissionsTestCase(LinkdingApiTestCase, BookmarkFactoryM
         self.assertEqual(len(results), 1)
         bookmark_data = results[0]
 
-        self.assertIn("id", bookmark_data)
-        self.assertIn("url", bookmark_data)
-        self.assertIn("title", bookmark_data)
-        self.assertIn("description", bookmark_data)
-        self.assertIn("tag_names", bookmark_data)
-        self.assertIn("date_added", bookmark_data)
+        for field in PUBLIC_FIELDS:
+            self.assertIn(field, bookmark_data)
 
-        self.assertNotIn("notes", bookmark_data)
-        self.assertNotIn("unread", bookmark_data)
-        self.assertNotIn("is_archived", bookmark_data)
-        self.assertNotIn("shared", bookmark_data)
-        self.assertNotIn("date_modified", bookmark_data)
-        self.assertNotIn("web_archive_snapshot_url", bookmark_data)
-        self.assertNotIn("favicon_url", bookmark_data)
-        self.assertNotIn("preview_image_url", bookmark_data)
+        for field in PRIVATE_FIELDS:
+            self.assertNotIn(field, bookmark_data)
 
     def test_guest_cannot_see_unshared_bookmark_in_api(self):
         response = self.get(
@@ -227,16 +258,11 @@ class SharedBookmarkApiPermissionsTestCase(LinkdingApiTestCase, BookmarkFactoryM
         self.assertEqual(len(results), 1)
         bookmark_data = results[0]
 
-        self.assertIn("id", bookmark_data)
-        self.assertIn("url", bookmark_data)
-        self.assertIn("title", bookmark_data)
-        self.assertIn("description", bookmark_data)
-        self.assertIn("tag_names", bookmark_data)
-        self.assertIn("date_added", bookmark_data)
+        for field in PUBLIC_FIELDS:
+            self.assertIn(field, bookmark_data)
 
-        self.assertNotIn("notes", bookmark_data)
-        self.assertNotIn("unread", bookmark_data)
-        self.assertNotIn("is_archived", bookmark_data)
+        for field in PRIVATE_FIELDS:
+            self.assertNotIn(field, bookmark_data)
 
     def test_owner_sees_all_fields_in_api(self):
         self.client.credentials(HTTP_AUTHORIZATION="Token " + self.owner_token.key)
@@ -249,17 +275,11 @@ class SharedBookmarkApiPermissionsTestCase(LinkdingApiTestCase, BookmarkFactoryM
         self.assertEqual(len(results), 1)
         bookmark_data = results[0]
 
-        self.assertIn("id", bookmark_data)
-        self.assertIn("url", bookmark_data)
-        self.assertIn("title", bookmark_data)
-        self.assertIn("description", bookmark_data)
-        self.assertIn("notes", bookmark_data)
-        self.assertIn("unread", bookmark_data)
-        self.assertIn("is_archived", bookmark_data)
-        self.assertIn("shared", bookmark_data)
-        self.assertIn("tag_names", bookmark_data)
-        self.assertIn("date_added", bookmark_data)
-        self.assertIn("date_modified", bookmark_data)
+        for field in PUBLIC_FIELDS:
+            self.assertIn(field, bookmark_data)
+
+        for field in PRIVATE_FIELDS:
+            self.assertIn(field, bookmark_data)
 
         self.assertEqual(bookmark_data["notes"], "Private notes for shared bookmark")
         self.assertEqual(bookmark_data["unread"], True)

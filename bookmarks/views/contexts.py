@@ -147,22 +147,30 @@ class BookmarkItem:
         self.tag_names = bookmark.tag_names
         self.tags = [AddTagItem(context, tag) for tag in bookmark.tags.all()]
         self.tags.sort(key=lambda item: item.name)
-        if bookmark.latest_snapshot_id:
-            self.snapshot_url = reverse(
-                "linkding:assets.view", args=[bookmark.latest_snapshot_id]
-            )
-            self.snapshot_title = "View latest snapshot"
-        else:
-            self.snapshot_url = bookmark.web_archive_snapshot_url
-            self.snapshot_title = (
-                "View snapshot on the Internet Archive Wayback Machine"
-            )
-            if not self.snapshot_url:
-                self.snapshot_url = generate_fallback_webarchive_url(
-                    bookmark.url, bookmark.date_added
+        
+        if is_editable:
+            if bookmark.latest_snapshot_id:
+                self.snapshot_url = reverse(
+                    "linkding:assets.view", args=[bookmark.latest_snapshot_id]
                 )
-        self.favicon_file = bookmark.favicon_file
-        self.preview_image_file = bookmark.preview_image_file
+                self.snapshot_title = "View latest snapshot"
+            else:
+                self.snapshot_url = bookmark.web_archive_snapshot_url
+                self.snapshot_title = (
+                    "View snapshot on the Internet Archive Wayback Machine"
+                )
+                if not self.snapshot_url:
+                    self.snapshot_url = generate_fallback_webarchive_url(
+                        bookmark.url, bookmark.date_added
+                    )
+            self.favicon_file = bookmark.favicon_file
+            self.preview_image_file = bookmark.preview_image_file
+        else:
+            self.snapshot_url = None
+            self.snapshot_title = None
+            self.favicon_file = None
+            self.preview_image_file = None
+        
         self.owner = bookmark.owner
         self.details_url = context.details(bookmark.id)
 
@@ -587,31 +595,42 @@ class BookmarkDetailsContext:
         self.is_editable = bookmark.owner == user
         self.sharing_enabled = user_profile.enable_sharing
         self.preview_image_enabled = user_profile.enable_preview_images
-        self.show_link_icons = user_profile.enable_favicons and bookmark.favicon_file
+        
+        if self.is_editable:
+            self.show_link_icons = user_profile.enable_favicons and bookmark.favicon_file
+            self.web_archive_snapshot_url = bookmark.web_archive_snapshot_url
+            if not self.web_archive_snapshot_url:
+                self.web_archive_snapshot_url = generate_fallback_webarchive_url(
+                    bookmark.url, bookmark.date_added
+                )
+            self.assets = [
+                BookmarkAssetItem(asset) for asset in bookmark.bookmarkasset_set.all()
+            ]
+            self.has_pending_assets = any(
+                asset.status == BookmarkAsset.STATUS_PENDING for asset in self.assets
+            )
+            self.latest_snapshot = next(
+                (
+                    asset
+                    for asset in self.assets
+                    if asset.asset.asset_type == BookmarkAsset.TYPE_SNAPSHOT
+                    and asset.status == BookmarkAsset.STATUS_COMPLETE
+                ),
+                None,
+            )
+            self.favicon_file = bookmark.favicon_file
+            self.preview_image_file = bookmark.preview_image_file
+        else:
+            self.show_link_icons = False
+            self.web_archive_snapshot_url = None
+            self.assets = []
+            self.has_pending_assets = False
+            self.latest_snapshot = None
+            self.favicon_file = None
+            self.preview_image_file = None
+        
         self.snapshots_enabled = settings.LD_ENABLE_SNAPSHOTS
         self.uploads_enabled = not settings.LD_DISABLE_ASSET_UPLOAD
-
-        self.web_archive_snapshot_url = bookmark.web_archive_snapshot_url
-        if not self.web_archive_snapshot_url:
-            self.web_archive_snapshot_url = generate_fallback_webarchive_url(
-                bookmark.url, bookmark.date_added
-            )
-
-        self.assets = [
-            BookmarkAssetItem(asset) for asset in bookmark.bookmarkasset_set.all()
-        ]
-        self.has_pending_assets = any(
-            asset.status == BookmarkAsset.STATUS_PENDING for asset in self.assets
-        )
-        self.latest_snapshot = next(
-            (
-                asset
-                for asset in self.assets
-                if asset.asset.asset_type == BookmarkAsset.TYPE_SNAPSHOT
-                and asset.status == BookmarkAsset.STATUS_COMPLETE
-            ),
-            None,
-        )
 
 
 class ActiveBookmarkDetailsContext(BookmarkDetailsContext):

@@ -45,9 +45,9 @@
         </a>
       {% endif %}
     </div>
-    {% if details.preview_image_enabled and details.bookmark.preview_image_file %}
+    {% if details.is_editable and details.preview_image_enabled and details.preview_image_file %}
       <div class="preview-image">
-        <img src="{% static details.bookmark.preview_image_file %}" alt="" />
+        <img src="{% static details.preview_image_file %}" alt="" />
       </div>
     {% endif %}
     <div class="sections grid columns-2 columns-sm-1 gap-0">
