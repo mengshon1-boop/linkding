@@ -1,7 +1,11 @@
+from unittest.mock import patch
+
 from django.test import TestCase
 from django.urls import reverse
 
 from bookmarks.models import Bookmark
+from bookmarks.services import website_loader
+from bookmarks.services.website_loader import WebsiteMetadata
 from bookmarks.tests.helpers import BookmarkFactoryMixin
 
 
@@ -306,3 +310,183 @@ class BookmarkNewViewTestCase(TestCase, BookmarkFactoryMixin):
             '<input type="checkbox" name="shared" id="id_shared" checked="" aria-describedby="id_shared_help">',
             html,
         )
+
+    def test_should_normalize_url_with_different_case(self):
+        form_data = self.create_form_data({"url": "HTTPS://EXAMPLE.COM/path?query=1"})
+
+        response = self.client.post(reverse("linkding:bookmarks.new"), form_data)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Bookmark.objects.count(), 1)
+        bookmark = Bookmark.objects.first()
+        self.assertEqual(bookmark.url_normalized, "https://example.com/path?query=1")
+
+    def test_should_update_existing_bookmark_with_duplicate_normalized_url(self):
+        original_bookmark = self.setup_bookmark(url="https://example.com/path")
+
+        form_data = self.create_form_data({
+            "url": "HTTPS://EXAMPLE.COM/path",
+            "title": "Updated Title"
+        })
+
+        response = self.client.post(reverse("linkding:bookmarks.new"), form_data)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Bookmark.objects.count(), 1)
+        bookmark = Bookmark.objects.first()
+        self.assertEqual(bookmark.id, original_bookmark.id)
+        self.assertEqual(bookmark.title, "Updated Title")
+
+    def test_should_deduplicate_tags(self):
+        form_data = self.create_form_data({
+            "url": "https://example.com/",
+            "tag_string": "tag1 Tag1 TAG1 tag2"
+        })
+
+        response = self.client.post(reverse("linkding:bookmarks.new"), form_data)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Bookmark.objects.count(), 1)
+        bookmark = Bookmark.objects.first()
+        tag_names = [tag.name for tag in bookmark.tags.all()]
+        tag_names_lower = [name.lower() for name in tag_names]
+        self.assertEqual(len(tag_names), 2)
+        self.assertIn("tag1", tag_names_lower)
+        self.assertIn("tag2", tag_names_lower)
+
+    def test_should_enhance_with_metadata_when_title_empty(self):
+        form_data = {
+            "url": "https://example.com/",
+            "tag_string": "",
+            "title": "",
+            "description": "",
+            "notes": "",
+            "auto_close": "",
+        }
+        with patch.object(website_loader, "load_website_metadata") as mock_load:
+            mock_load.return_value = WebsiteMetadata(
+                url="https://example.com/",
+                title="Website title",
+                description="Website description",
+                preview_image=None,
+            )
+            response = self.client.post(reverse("linkding:bookmarks.new"), form_data)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Bookmark.objects.count(), 1)
+        bookmark = Bookmark.objects.first()
+        self.assertEqual(bookmark.title, "Website title")
+        self.assertEqual(bookmark.description, "Website description")
+
+    def test_should_not_override_user_title_with_metadata(self):
+        form_data = {
+            "url": "https://example.com/",
+            "tag_string": "",
+            "title": "User provided title",
+            "description": "",
+            "notes": "",
+            "auto_close": "",
+        }
+        with patch.object(website_loader, "load_website_metadata") as mock_load:
+            mock_load.return_value = WebsiteMetadata(
+                url="https://example.com/",
+                title="Website title",
+                description="Website description",
+                preview_image=None,
+            )
+            response = self.client.post(reverse("linkding:bookmarks.new"), form_data)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Bookmark.objects.count(), 1)
+        bookmark = Bookmark.objects.first()
+        self.assertEqual(bookmark.title, "User provided title")
+        self.assertEqual(bookmark.description, "Website description")
+
+    def test_should_not_override_user_description_with_metadata(self):
+        form_data = {
+            "url": "https://example.com/",
+            "tag_string": "",
+            "title": "",
+            "description": "User provided description",
+            "notes": "",
+            "auto_close": "",
+        }
+        with patch.object(website_loader, "load_website_metadata") as mock_load:
+            mock_load.return_value = WebsiteMetadata(
+                url="https://example.com/",
+                title="Website title",
+                description="Website description",
+                preview_image=None,
+            )
+            response = self.client.post(reverse("linkding:bookmarks.new"), form_data)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Bookmark.objects.count(), 1)
+        bookmark = Bookmark.objects.first()
+        self.assertEqual(bookmark.title, "Website title")
+        self.assertEqual(bookmark.description, "User provided description")
+
+    def test_should_not_override_user_notes_with_metadata(self):
+        form_data = {
+            "url": "https://example.com/",
+            "tag_string": "",
+            "title": "",
+            "description": "",
+            "notes": "User provided notes",
+            "auto_close": "",
+        }
+        with patch.object(website_loader, "load_website_metadata") as mock_load:
+            mock_load.return_value = WebsiteMetadata(
+                url="https://example.com/",
+                title="Website title",
+                description="Website description",
+                preview_image=None,
+            )
+            response = self.client.post(reverse("linkding:bookmarks.new"), form_data)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Bookmark.objects.count(), 1)
+        bookmark = Bookmark.objects.first()
+        self.assertEqual(bookmark.title, "Website title")
+        self.assertEqual(bookmark.description, "Website description")
+        self.assertEqual(bookmark.notes, "User provided notes")
+
+    def test_metadata_failure_keeps_user_provided_values(self):
+        form_data = {
+            "url": "https://example.com/",
+            "tag_string": "",
+            "title": "User title",
+            "description": "User description",
+            "notes": "User notes",
+            "auto_close": "",
+        }
+        with patch.object(website_loader, "load_website_metadata") as mock_load:
+            mock_load.side_effect = Exception("Network error")
+            response = self.client.post(reverse("linkding:bookmarks.new"), form_data)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Bookmark.objects.count(), 1)
+        bookmark = Bookmark.objects.first()
+        self.assertEqual(bookmark.title, "User title")
+        self.assertEqual(bookmark.description, "User description")
+        self.assertEqual(bookmark.notes, "User notes")
+
+    def test_metadata_failure_with_empty_fields(self):
+        form_data = {
+            "url": "https://example.com/",
+            "tag_string": "",
+            "title": "",
+            "description": "",
+            "notes": "",
+            "auto_close": "",
+        }
+        with patch.object(website_loader, "load_website_metadata") as mock_load:
+            mock_load.side_effect = Exception("Network error")
+            response = self.client.post(reverse("linkding:bookmarks.new"), form_data)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Bookmark.objects.count(), 1)
+        bookmark = Bookmark.objects.first()
+        self.assertEqual(bookmark.title, "")
+        self.assertEqual(bookmark.description, "")
+        self.assertEqual(bookmark.notes, "")

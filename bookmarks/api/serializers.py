@@ -12,6 +12,11 @@ from bookmarks.models import (
     build_tag_string,
 )
 from bookmarks.services import bookmarks, bundles
+from bookmarks.services.bookmarks import (
+    BookmarkCreateContext,
+    BookmarkCreateOptions,
+    BookmarkUpdateContext,
+)
 from bookmarks.services.tags import get_or_create_tag
 from bookmarks.services.wayback import generate_fallback_webarchive_url
 from bookmarks.utils import app_version
@@ -128,26 +133,42 @@ class BookmarkSerializer(serializers.ModelSerializer):
 
         return generate_fallback_webarchive_url(obj.url, obj.date_added)
 
+    def _is_field_explicitly_provided(self, field_name: str) -> bool:
+        return field_name in self.initial_data
+
     def create(self, validated_data):
         tag_names = validated_data.pop("tag_names", [])
-        tag_string = build_tag_string(tag_names)
-        bookmark = Bookmark(**validated_data)
+        user = self.context["user"]
+
+        context = BookmarkCreateContext(
+            url=validated_data["url"],
+            title=validated_data.get("title", ""),
+            description=validated_data.get("description", ""),
+            notes=validated_data.get("notes", ""),
+            is_archived=validated_data.get("is_archived", False),
+            tag_names=tag_names,
+        )
+
+        if self._is_field_explicitly_provided("unread"):
+            context.unread = validated_data["unread"]
+        if self._is_field_explicitly_provided("shared"):
+            context.shared = validated_data["shared"]
+
+        if "date_added" in validated_data:
+            context.date_added = validated_data["date_added"]
+        if "date_modified" in validated_data:
+            context.date_modified = validated_data["date_modified"]
 
         disable_scraping = self.context.get("disable_scraping", False)
         disable_html_snapshot = self.context.get("disable_html_snapshot", False)
 
-        saved_bookmark = bookmarks.create_bookmark(
-            bookmark,
-            tag_string,
-            self.context["user"],
+        options = BookmarkCreateOptions(
             disable_html_snapshot=disable_html_snapshot,
+            fetch_metadata=not disable_scraping,
+            use_profile_defaults=True,
         )
-        # Unless scraping is explicitly disabled, enhance bookmark with website
-        # metadata to preserve backwards compatibility with clients that expect
-        # title and description to be populated automatically when left empty
-        if not disable_scraping:
-            bookmarks.enhance_with_website_metadata(saved_bookmark)
-        return saved_bookmark
+
+        return bookmarks.create_bookmark_from_context(context, user, options)
 
     def update(self, instance: Bookmark, validated_data):
         tag_names = validated_data.pop("tag_names", instance.tag_names)

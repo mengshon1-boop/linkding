@@ -14,7 +14,13 @@ from bookmarks.models import (
     parse_tag_string,
     sanitize_tag_name,
 )
-from bookmarks.services.bookmarks import create_bookmark, update_bookmark
+from bookmarks.services.bookmarks import (
+    BookmarkCreateContext,
+    BookmarkCreateOptions,
+    create_bookmark,
+    create_bookmark_from_context,
+    update_bookmark,
+)
 from bookmarks.type_defs import HttpRequest
 from bookmarks.validators import BookmarkURLValidator
 from bookmarks.widgets import (
@@ -90,11 +96,32 @@ class BookmarkForm(forms.ModelForm):
 
     def save(self, commit=False):
         tag_string = convert_tag_string(self.data["tag_string"])
+        tag_names = parse_tag_string(tag_string)
         bookmark = super().save(commit=False)
+
         if self.instance.pk:
             return update_bookmark(bookmark, tag_string, self.request.user)
         else:
-            return create_bookmark(bookmark, tag_string, self.request.user)
+            context = BookmarkCreateContext(
+                url=bookmark.url,
+                title=bookmark.title,
+                description=bookmark.description,
+                notes=bookmark.notes,
+                is_archived=bookmark.is_archived,
+                unread=bookmark.unread,
+                shared=bookmark.shared,
+                tag_names=tag_names,
+            )
+
+            options = BookmarkCreateOptions(
+                disable_html_snapshot=False,
+                fetch_metadata=True,
+                use_profile_defaults=False,
+            )
+
+            return create_bookmark_from_context(
+                context, self.request.user, options
+            )
 
     def clean_url(self):
         # When creating a bookmark, the service logic prevents duplicate URLs by
