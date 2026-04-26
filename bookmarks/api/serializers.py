@@ -150,9 +150,9 @@ class BookmarkSerializer(serializers.ModelSerializer):
         )
 
         if self._is_field_explicitly_provided("unread"):
-            context.unread = validated_data.get("unread", False)
+            context.unread = validated_data["unread"]
         if self._is_field_explicitly_provided("shared"):
-            context.shared = validated_data.get("shared", False)
+            context.shared = validated_data["shared"]
 
         if "date_added" in validated_data:
             context.date_added = validated_data["date_added"]

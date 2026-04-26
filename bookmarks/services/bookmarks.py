@@ -44,11 +44,11 @@ class BookmarkCreateOptions:
     use_profile_defaults: bool = False
 
 
-def _apply_profile_defaults(bookmark: Bookmark, user: User):
-    if bookmark.unread is None:
-        bookmark.unread = user.profile.default_mark_unread
-    if bookmark.shared is None:
-        bookmark.shared = user.profile.default_mark_shared
+def _apply_profile_defaults(context: BookmarkCreateContext, user: User):
+    if context.unread is None:
+        context.unread = user.profile.default_mark_unread
+    if context.shared is None:
+        context.shared = user.profile.default_mark_shared
 
 
 def _create_bookmark_internal(
@@ -97,6 +97,14 @@ def create_bookmark_from_context(
     if options is None:
         options = BookmarkCreateOptions()
 
+    if options.use_profile_defaults:
+        _apply_profile_defaults(context, current_user)
+    else:
+        if context.unread is None:
+            context.unread = False
+        if context.shared is None:
+            context.shared = False
+
     tag_string = ",".join(context.tag_names)
 
     bookmark = Bookmark(
@@ -105,25 +113,14 @@ def create_bookmark_from_context(
         description=context.description,
         notes=context.notes,
         is_archived=context.is_archived,
+        unread=context.unread,
+        shared=context.shared,
     )
-
-    if context.unread is not None:
-        bookmark.unread = context.unread
-    if context.shared is not None:
-        bookmark.shared = context.shared
 
     if context.date_added:
         bookmark.date_added = context.date_added
     if context.date_modified:
         bookmark.date_modified = context.date_modified
-
-    if options.use_profile_defaults:
-        _apply_profile_defaults(bookmark, current_user)
-    else:
-        if bookmark.unread is None:
-            bookmark.unread = False
-        if bookmark.shared is None:
-            bookmark.shared = False
 
     return _create_bookmark_internal(
         bookmark,
@@ -171,14 +168,17 @@ def update_bookmark(bookmark: Bookmark, tag_string, current_user: User):
 
 
 def enhance_with_website_metadata(bookmark: Bookmark):
-    metadata = website_loader.load_website_metadata(bookmark.url)
-    if not bookmark.title:
-        bookmark.title = metadata.title or ""
+    try:
+        metadata = website_loader.load_website_metadata(bookmark.url)
+        if not bookmark.title:
+            bookmark.title = metadata.title or ""
 
-    if not bookmark.description:
-        bookmark.description = metadata.description or ""
+        if not bookmark.description:
+            bookmark.description = metadata.description or ""
 
-    bookmark.save()
+        bookmark.save()
+    except Exception:
+        logger.warning(f"Failed to enhance bookmark with website metadata: {bookmark.url}")
 
 
 def archive_bookmark(bookmark: Bookmark):
