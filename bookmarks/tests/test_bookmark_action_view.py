@@ -1309,3 +1309,111 @@ class BulkEditValidationTestCase(
         for bookmark in valid_bookmarks:
             bookmark.refresh_from_db()
             self.assertIn(tag, bookmark.tags.all())
+
+    def test_bulk_select_across_uses_current_query_not_previous(self):
+        foo_bookmarks = self.setup_numbered_bookmarks(3, prefix="foo")
+        bar_bookmarks = self.setup_numbered_bookmarks(3, prefix="bar")
+
+        self.client.post(
+            reverse("linkding:bookmarks.index.action") + "?q=bar",
+            {
+                "bulk_action": ["bulk_delete"],
+                "bulk_execute": [""],
+                "bulk_select_across": ["on"],
+            },
+        )
+
+        self.assertEqual(3, Bookmark.objects.count())
+        for bookmark in foo_bookmarks:
+            self.assertTrue(Bookmark.objects.filter(id=bookmark.id).exists())
+
+    def test_switching_search_query_resets_selection_context(self):
+        foo_bookmarks = self.setup_numbered_bookmarks(3, prefix="foo")
+        bar_bookmarks = self.setup_numbered_bookmarks(3, prefix="bar")
+        tag = self.setup_tag(name="newtag")
+
+        self.client.post(
+            reverse("linkding:bookmarks.index.action") + "?q=bar",
+            {
+                "bulk_action": ["bulk_tag"],
+                "bulk_execute": [""],
+                "bulk_tag_string": [tag.name],
+                "bookmark_id": [str(b.id) for b in foo_bookmarks],
+            },
+        )
+
+        for bookmark in foo_bookmarks:
+            bookmark.refresh_from_db()
+            self.assertNotIn(tag, bookmark.tags.all())
+
+        for bookmark in bar_bookmarks:
+            bookmark.refresh_from_db()
+            self.assertNotIn(tag, bookmark.tags.all())
+
+    def test_pagination_within_same_filter_allows_selection(self):
+        all_bookmarks = self.setup_numbered_bookmarks(10)
+        page1_bookmarks = all_bookmarks[:5]
+        tag = self.setup_tag(name="newtag")
+
+        self.client.post(
+            reverse("linkding:bookmarks.index.action") + "?page=2",
+            {
+                "bulk_action": ["bulk_tag"],
+                "bulk_execute": [""],
+                "bulk_tag_string": [tag.name],
+                "bookmark_id": [str(b.id) for b in page1_bookmarks],
+            },
+        )
+
+        for bookmark in page1_bookmarks:
+            bookmark.refresh_from_db()
+            self.assertIn(tag, bookmark.tags.all())
+
+    def test_tag_filter_change_prevents_stale_selection(self):
+        tag1 = self.setup_tag(name="tag1")
+        tag2 = self.setup_tag(name="tag2")
+        new_tag = self.setup_tag(name="newtag")
+        
+        bookmarks_with_tag1 = self.setup_numbered_bookmarks(3, prefix="tagged1")
+        bookmarks_with_tag2 = self.setup_numbered_bookmarks(3, prefix="tagged2")
+        
+        for b in bookmarks_with_tag1:
+            b.tags.add(tag1)
+            b.save()
+        for b in bookmarks_with_tag2:
+            b.tags.add(tag2)
+            b.save()
+
+        self.client.post(
+            reverse("linkding:bookmarks.index.action") + f"?q=%23{tag2.name}",
+            {
+                "bulk_action": ["bulk_tag"],
+                "bulk_execute": [""],
+                "bulk_tag_string": [new_tag.name],
+                "bookmark_id": [str(b.id) for b in bookmarks_with_tag1],
+            },
+        )
+
+        for bookmark in bookmarks_with_tag1:
+            bookmark.refresh_from_db()
+            self.assertNotIn(new_tag, bookmark.tags.all())
+
+    def test_bulk_select_across_without_any_bookmarks_does_nothing(self):
+        foo_bookmarks = self.setup_numbered_bookmarks(3, prefix="foo")
+        tag = self.setup_tag(name="newtag")
+
+        response = self.client.post(
+            reverse("linkding:bookmarks.index.action") + "?q=nonexistent",
+            {
+                "bulk_action": ["bulk_tag"],
+                "bulk_execute": [""],
+                "bulk_tag_string": [tag.name],
+                "bulk_select_across": ["on"],
+            },
+            follow=True,
+        )
+
+        self.assertNotContains(response, "Added tags to")
+        for bookmark in foo_bookmarks:
+            bookmark.refresh_from_db()
+            self.assertNotIn(tag, bookmark.tags.all())
