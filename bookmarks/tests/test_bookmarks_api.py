@@ -635,6 +635,86 @@ class BookmarksApiTestCase(LinkdingApiTestCase, BookmarkFactoryMixin):
         bookmark = Bookmark.objects.get(url=data["url"])
         self.assertFalse(bookmark.shared)
 
+    def test_create_bookmark_uses_profile_default_unread_when_not_provided(self):
+        self.authenticate()
+        profile = self.get_or_create_test_user().profile
+        profile.default_mark_unread = True
+        profile.save()
+
+        data = {"url": "https://example.com/"}
+        self.post(reverse("linkding:bookmark-list") + "?disable_scraping", data, status.HTTP_201_CREATED)
+        bookmark = Bookmark.objects.get(url=data["url"])
+        self.assertTrue(bookmark.unread)
+
+    def test_create_bookmark_uses_profile_default_shared_when_not_provided(self):
+        self.authenticate()
+        profile = self.get_or_create_test_user().profile
+        profile.enable_sharing = True
+        profile.default_mark_shared = True
+        profile.save()
+
+        data = {"url": "https://example.com/"}
+        self.post(reverse("linkding:bookmark-list") + "?disable_scraping", data, status.HTTP_201_CREATED)
+        bookmark = Bookmark.objects.get(url=data["url"])
+        self.assertTrue(bookmark.shared)
+
+    def test_create_bookmark_explicit_unread_overrides_profile_default(self):
+        self.authenticate()
+        profile = self.get_or_create_test_user().profile
+        profile.default_mark_unread = True
+        profile.save()
+
+        data = {"url": "https://example.com/", "unread": False}
+        self.post(reverse("linkding:bookmark-list") + "?disable_scraping", data, status.HTTP_201_CREATED)
+        bookmark = Bookmark.objects.get(url=data["url"])
+        self.assertFalse(bookmark.unread)
+
+    def test_create_bookmark_explicit_shared_overrides_profile_default(self):
+        self.authenticate()
+        profile = self.get_or_create_test_user().profile
+        profile.enable_sharing = True
+        profile.default_mark_shared = True
+        profile.save()
+
+        data = {"url": "https://example.com/", "shared": False}
+        self.post(reverse("linkding:bookmark-list") + "?disable_scraping", data, status.HTTP_201_CREATED)
+        bookmark = Bookmark.objects.get(url=data["url"])
+        self.assertFalse(bookmark.shared)
+
+    def test_create_bookmark_normalizes_url_with_different_case(self):
+        self.authenticate()
+
+        data = {"url": "HTTPS://EXAMPLE.COM/PATH?QUERY=1"}
+        self.post(reverse("linkding:bookmark-list") + "?disable_scraping", data, status.HTTP_201_CREATED)
+        bookmark = Bookmark.objects.get(url=data["url"])
+        self.assertEqual(bookmark.url_normalized, "https://example.com/path?query=1")
+
+    def test_create_bookmark_with_duplicate_normalized_url_updates_existing(self):
+        self.authenticate()
+        original_bookmark = self.setup_bookmark(url="https://example.com/path")
+
+        data = {"url": "HTTPS://EXAMPLE.COM/PATH", "title": "Updated Title"}
+        self.post(reverse("linkding:bookmark-list") + "?disable_scraping", data, status.HTTP_201_CREATED)
+
+        self.assertEqual(Bookmark.objects.count(), 1)
+        bookmark = Bookmark.objects.first()
+        self.assertEqual(bookmark.id, original_bookmark.id)
+        self.assertEqual(bookmark.title, "Updated Title")
+
+    def test_create_bookmark_deduplicates_tags(self):
+        self.authenticate()
+
+        data = {
+            "url": "https://example.com/",
+            "tag_names": ["tag1", "Tag1", "TAG1", "tag2"]
+        }
+        self.post(reverse("linkding:bookmark-list") + "?disable_scraping", data, status.HTTP_201_CREATED)
+        bookmark = Bookmark.objects.get(url=data["url"])
+        tag_names = [tag.name for tag in bookmark.tags.all()]
+        self.assertEqual(len(tag_names), 2)
+        self.assertIn("tag1", tag_names)
+        self.assertIn("tag2", tag_names)
+
     def test_create_bookmark_should_add_tags_from_auto_tagging(self):
         tag1 = self.setup_tag()
         tag2 = self.setup_tag()
