@@ -93,18 +93,47 @@ class BookmarkSerializer(serializers.ModelSerializer):
         ]
         list_serializer_class = BookmarkListSerializer
 
-    # Custom tag_names field to allow passing a list of tag names to create/update
+    PUBLIC_FIELDS = [
+        "id",
+        "url",
+        "title",
+        "description",
+        "tag_names",
+        "date_added",
+    ]
+
+    PRIVATE_FIELDS = [
+        "notes",
+        "web_archive_snapshot_url",
+        "favicon_url",
+        "preview_image_url",
+        "is_archived",
+        "unread",
+        "shared",
+        "date_modified",
+        "website_title",
+        "website_description",
+    ]
+
     tag_names = TagListField(required=False)
-    # Custom fields to generate URLs for favicon, preview image, and web archive snapshot
     favicon_url = serializers.SerializerMethodField()
     preview_image_url = serializers.SerializerMethodField()
     web_archive_snapshot_url = serializers.SerializerMethodField()
-    # Add dummy website title and description fields for backwards compatibility but keep them empty
     website_title = EmtpyField()
     website_description = EmtpyField()
-    # these are optional
     date_added = serializers.DateTimeField(required=False)
     date_modified = serializers.DateTimeField(required=False)
+
+    def _is_owner(self, obj: Bookmark) -> bool:
+        user = self.context.get("user")
+        return user is not None and obj.owner == user
+
+    def to_representation(self, obj: Bookmark):
+        data = super().to_representation(obj)
+        if not self._is_owner(obj):
+            for field in self.PRIVATE_FIELDS:
+                data.pop(field, None)
+        return data
 
     def get_favicon_url(self, obj: Bookmark):
         if not obj.favicon_file:
