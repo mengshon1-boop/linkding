@@ -144,7 +144,6 @@ class BookmarkItem:
         self.url = bookmark.url
         self.title = bookmark.resolved_title
         self.description = bookmark.resolved_description
-        self.notes = bookmark.notes
         self.tag_names = bookmark.tag_names
         self.tags = [AddTagItem(context, tag) for tag in bookmark.tags.all()]
         self.tags.sort(key=lambda item: item.name)
@@ -164,13 +163,15 @@ class BookmarkItem:
                 )
         self.favicon_file = bookmark.favicon_file
         self.preview_image_file = bookmark.preview_image_file
-        self.is_archived = bookmark.is_archived
-        self.unread = bookmark.unread
         self.owner = bookmark.owner
         self.details_url = context.details(bookmark.id)
 
+        self.notes = bookmark.notes if is_editable else ""
+        self.is_archived = bookmark.is_archived if is_editable else False
+        self.unread = bookmark.unread if is_editable else False
+
         css_classes = []
-        if bookmark.unread:
+        if is_editable and bookmark.unread:
             css_classes.append("unread")
         if bookmark.shared:
             css_classes.append("shared")
@@ -184,7 +185,7 @@ class BookmarkItem:
         ):
             self.display_date = utils.humanize_absolute_date(bookmark.date_added)
 
-        self.show_notes_button = bookmark.notes and not profile.permanent_notes
+        self.show_notes_button = is_editable and bookmark.notes and not profile.permanent_notes
         self.show_mark_as_read = is_editable and bookmark.unread
         self.show_unshare = is_editable and bookmark.shared and profile.enable_sharing
 
