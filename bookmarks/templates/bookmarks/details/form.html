@@ -45,9 +45,9 @@
         </a>
       {% endif %}
     </div>
-    {% if details.preview_image_enabled and details.bookmark.preview_image_file %}
+    {% if details.is_editable and details.preview_image_enabled and details.preview_image_file %}
       <div class="preview-image">
-        <img src="{% static details.bookmark.preview_image_file %}" alt="" />
+        <img src="{% static details.preview_image_file %}" alt="" />
       </div>
     {% endif %}
     <div class="sections grid columns-2 columns-sm-1 gap-0">
@@ -87,10 +87,12 @@
           </div>
         </section>
       {% endif %}
-      <section class="files col-2">
-        <h3>Files</h3>
-        <div>{% include 'bookmarks/details/assets.html' %}</div>
-      </section>
+      {% if details.is_editable %}
+        <section class="files col-2">
+          <h3>Files</h3>
+          <div>{% include 'bookmarks/details/assets.html' %}</div>
+        </section>
+      {% endif %}
       {% if details.bookmark.tag_names %}
         <section class="tags col-1">
           <h3 id="details-modal-tags-title">Tags</h3>
@@ -113,7 +115,7 @@
           <div>{{ details.bookmark.resolved_description }}</div>
         </section>
       {% endif %}
-      {% if details.bookmark.notes %}
+      {% if details.is_editable and details.bookmark.notes %}
         <section class="notes col-2">
           <h3>Notes</h3>
           <div class="markdown">{% markdown details.bookmark.notes %}</div>

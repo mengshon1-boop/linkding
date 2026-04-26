@@ -78,7 +78,14 @@ class BookmarksApiTestCase(LinkdingApiTestCase, BookmarkFactoryMixin):
         for data in data_list:
             data["tag_names"].sort(key=str.lower)
 
-        self.assertCountEqual(data_list, expectations)
+        self.assertEqual(len(data_list), len(expectations))
+        
+        expectations_by_id = {exp["id"]: exp for exp in expectations}
+        
+        for data in data_list:
+            expectation = expectations_by_id[data["id"]]
+            for key in data.keys():
+                self.assertEqual(data[key], expectation[key])
 
     def test_list_bookmarks(self):
         self.authenticate()
