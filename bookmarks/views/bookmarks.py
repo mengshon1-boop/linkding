@@ -1,6 +1,7 @@
 import urllib.parse
 
 from django.conf import settings
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db.models import QuerySet
 from django.http import (
@@ -391,35 +392,71 @@ def handle_action(request: HttpRequest, query: QuerySet[Bookmark] = None):
         # Determine set of bookmarks
         if request.POST.get("bulk_select_across") == "on":
             # Query full list of bookmarks across all pages
-            bookmark_ids = query.only("id").values_list("id", flat=True)
+            bookmark_ids = list(query.only("id").values_list("id", flat=True))
         else:
-            # Use only selected bookmarks
-            bookmark_ids = request.POST.getlist("bookmark_id")
+            # Use only selected bookmarks, but validate they belong to current query/filter
+            submitted_ids = request.POST.getlist("bookmark_id")
+            # Sanitize and convert to integers, skipping invalid IDs
+            sanitized_ids = []
+            for bm_id in submitted_ids:
+                try:
+                    sanitized_ids.append(int(bm_id))
+                except (ValueError, TypeError):
+                    continue
+            # Only keep IDs that are in the current query result
+            # This ensures we only operate on bookmarks matching the current filter
+            valid_ids = list(query.filter(id__in=sanitized_ids).values_list("id", flat=True))
+            bookmark_ids = valid_ids
+
+        # Get count before executing action
+        bookmark_count = len(bookmark_ids)
 
         if bulk_action == "bulk_archive":
-            return archive_bookmarks(bookmark_ids, request.user)
-        if bulk_action == "bulk_unarchive":
-            return unarchive_bookmarks(bookmark_ids, request.user)
-        if bulk_action == "bulk_delete":
-            return delete_bookmarks(bookmark_ids, request.user)
-        if bulk_action == "bulk_tag":
+            archive_bookmarks(bookmark_ids, request.user)
+            if bookmark_count > 0:
+                messages.success(request, f"Archived {bookmark_count} bookmark{'s' if bookmark_count != 1 else ''}.")
+        elif bulk_action == "bulk_unarchive":
+            unarchive_bookmarks(bookmark_ids, request.user)
+            if bookmark_count > 0:
+                messages.success(request, f"Unarchived {bookmark_count} bookmark{'s' if bookmark_count != 1 else ''}.")
+        elif bulk_action == "bulk_delete":
+            delete_bookmarks(bookmark_ids, request.user)
+            if bookmark_count > 0:
+                messages.success(request, f"Deleted {bookmark_count} bookmark{'s' if bookmark_count != 1 else ''}.")
+        elif bulk_action == "bulk_tag":
             tag_string = convert_tag_string(request.POST["bulk_tag_string"])
-            return tag_bookmarks(bookmark_ids, tag_string, request.user)
-        if bulk_action == "bulk_untag":
+            tag_bookmarks(bookmark_ids, tag_string, request.user)
+            if bookmark_count > 0:
+                messages.success(request, f"Added tags to {bookmark_count} bookmark{'s' if bookmark_count != 1 else ''}.")
+        elif bulk_action == "bulk_untag":
             tag_string = convert_tag_string(request.POST["bulk_tag_string"])
-            return untag_bookmarks(bookmark_ids, tag_string, request.user)
-        if bulk_action == "bulk_read":
-            return mark_bookmarks_as_read(bookmark_ids, request.user)
-        if bulk_action == "bulk_unread":
-            return mark_bookmarks_as_unread(bookmark_ids, request.user)
-        if bulk_action == "bulk_share":
-            return share_bookmarks(bookmark_ids, request.user)
-        if bulk_action == "bulk_unshare":
-            return unshare_bookmarks(bookmark_ids, request.user)
-        if bulk_action == "bulk_refresh":
-            return refresh_bookmarks_metadata(bookmark_ids, request.user)
-        if bulk_action == "bulk_snapshot":
-            return create_html_snapshots(bookmark_ids, request.user)
+            untag_bookmarks(bookmark_ids, tag_string, request.user)
+            if bookmark_count > 0:
+                messages.success(request, f"Removed tags from {bookmark_count} bookmark{'s' if bookmark_count != 1 else ''}.")
+        elif bulk_action == "bulk_read":
+            mark_bookmarks_as_read(bookmark_ids, request.user)
+            if bookmark_count > 0:
+                messages.success(request, f"Marked {bookmark_count} bookmark{'s' if bookmark_count != 1 else ''} as read.")
+        elif bulk_action == "bulk_unread":
+            mark_bookmarks_as_unread(bookmark_ids, request.user)
+            if bookmark_count > 0:
+                messages.success(request, f"Marked {bookmark_count} bookmark{'s' if bookmark_count != 1 else ''} as unread.")
+        elif bulk_action == "bulk_share":
+            share_bookmarks(bookmark_ids, request.user)
+            if bookmark_count > 0:
+                messages.success(request, f"Shared {bookmark_count} bookmark{'s' if bookmark_count != 1 else ''}.")
+        elif bulk_action == "bulk_unshare":
+            unshare_bookmarks(bookmark_ids, request.user)
+            if bookmark_count > 0:
+                messages.success(request, f"Unshared {bookmark_count} bookmark{'s' if bookmark_count != 1 else ''}.")
+        elif bulk_action == "bulk_refresh":
+            refresh_bookmarks_metadata(bookmark_ids, request.user)
+            if bookmark_count > 0:
+                messages.success(request, f"Refreshed {bookmark_count} bookmark{'s' if bookmark_count != 1 else ''}.")
+        elif bulk_action == "bulk_snapshot":
+            create_html_snapshots(bookmark_ids, request.user)
+            if bookmark_count > 0:
+                messages.success(request, f"Created snapshots for {bookmark_count} bookmark{'s' if bookmark_count != 1 else ''}.")
 
 
 @login_required
