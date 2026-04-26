@@ -7,9 +7,12 @@ from django.utils import timezone
 from bookmarks.models import Bookmark, Tag
 from bookmarks.services import tasks, website_loader
 from bookmarks.services.bookmarks import (
+    BookmarkCreateContext,
+    BookmarkCreateOptions,
     archive_bookmark,
     archive_bookmarks,
     create_bookmark,
+    create_bookmark_from_context,
     create_html_snapshots,
     delete_bookmarks,
     enhance_with_website_metadata,
@@ -1162,3 +1165,183 @@ class BookmarkServiceTestCase(TestCase, BookmarkFactoryMixin):
             self.assertCountEqual(
                 bookmark_ids, [bookmark1.id, bookmark2.id, bookmark3.id]
             )
+
+
+class BookmarkCreateFromContextTestCase(TestCase, BookmarkFactoryMixin):
+    def setUp(self) -> None:
+        self.get_or_create_test_user()
+
+    def test_create_bookmark_from_context_basic(self):
+        context = BookmarkCreateContext(
+            url="https://example.com/",
+            title="Test Title",
+            description="Test Description",
+            notes="Test Notes",
+            tag_names=["tag1", "tag2"],
+        )
+        options = BookmarkCreateOptions()
+
+        bookmark = create_bookmark_from_context(context, self.user, options)
+
+        self.assertEqual(bookmark.url, "https://example.com/")
+        self.assertEqual(bookmark.title, "Test Title")
+        self.assertEqual(bookmark.description, "Test Description")
+        self.assertEqual(bookmark.notes, "Test Notes")
+        self.assertEqual(bookmark.tags.count(), 2)
+
+    def test_create_bookmark_from_context_updates_existing_duplicate_url(self):
+        original_bookmark = self.setup_bookmark(url="https://example.com/", title="Original Title")
+
+        context = BookmarkCreateContext(
+            url="https://example.com/",
+            title="Updated Title",
+        )
+        options = BookmarkCreateOptions()
+
+        updated_bookmark = create_bookmark_from_context(context, self.user, options)
+
+        self.assertEqual(Bookmark.objects.count(), 1)
+        self.assertEqual(updated_bookmark.id, original_bookmark.id)
+        self.assertEqual(updated_bookmark.title, "Updated Title")
+
+    def test_create_bookmark_from_context_updates_existing_with_normalized_url(self):
+        original_bookmark = self.setup_bookmark(url="https://EXAMPLE.COM/path", title="Original Title")
+
+        context = BookmarkCreateContext(
+            url="https://example.com/path",
+            title="Updated Title",
+        )
+        options = BookmarkCreateOptions()
+
+        updated_bookmark = create_bookmark_from_context(context, self.user, options)
+
+        self.assertEqual(Bookmark.objects.count(), 1)
+        self.assertEqual(updated_bookmark.id, original_bookmark.id)
+
+    def test_create_bookmark_from_context_deduplicates_tags(self):
+        context = BookmarkCreateContext(
+            url="https://example.com/",
+            tag_names=["tag1", "Tag1", "TAG1", "tag2"],
+        )
+        options = BookmarkCreateOptions()
+
+        bookmark = create_bookmark_from_context(context, self.user, options)
+
+        tag_names = [tag.name for tag in bookmark.tags.all()]
+        tag_names_lower = [name.lower() for name in tag_names]
+        self.assertEqual(len(tag_names), 2)
+        self.assertIn("tag1", tag_names_lower)
+        self.assertIn("tag2", tag_names_lower)
+
+    def test_create_bookmark_from_context_uses_profile_default_unread_when_none(self):
+        profile = self.user.profile
+        profile.default_mark_unread = True
+        profile.save()
+
+        context = BookmarkCreateContext(
+            url="https://example.com/",
+            unread=None,
+        )
+        options = BookmarkCreateOptions(use_profile_defaults=True)
+
+        bookmark = create_bookmark_from_context(context, self.user, options)
+
+        self.assertTrue(bookmark.unread)
+
+    def test_create_bookmark_from_context_uses_profile_default_shared_when_none(self):
+        profile = self.user.profile
+        profile.default_mark_shared = True
+        profile.save()
+
+        context = BookmarkCreateContext(
+            url="https://example.com/",
+            shared=None,
+        )
+        options = BookmarkCreateOptions(use_profile_defaults=True)
+
+        bookmark = create_bookmark_from_context(context, self.user, options)
+
+        self.assertTrue(bookmark.shared)
+
+    def test_create_bookmark_from_context_explicit_unread_overrides_profile_default(self):
+        profile = self.user.profile
+        profile.default_mark_unread = True
+        profile.save()
+
+        context = BookmarkCreateContext(
+            url="https://example.com/",
+            unread=False,
+        )
+        options = BookmarkCreateOptions(use_profile_defaults=True)
+
+        bookmark = create_bookmark_from_context(context, self.user, options)
+
+        self.assertFalse(bookmark.unread)
+
+    def test_create_bookmark_from_context_explicit_shared_overrides_profile_default(self):
+        profile = self.user.profile
+        profile.default_mark_shared = True
+        profile.save()
+
+        context = BookmarkCreateContext(
+            url="https://example.com/",
+            shared=False,
+        )
+        options = BookmarkCreateOptions(use_profile_defaults=True)
+
+        bookmark = create_bookmark_from_context(context, self.user, options)
+
+        self.assertFalse(bookmark.shared)
+
+    def test_create_bookmark_from_context_uses_false_when_no_profile_defaults(self):
+        profile = self.user.profile
+        profile.default_mark_unread = True
+        profile.default_mark_shared = True
+        profile.save()
+
+        context = BookmarkCreateContext(
+            url="https://example.com/",
+        )
+        options = BookmarkCreateOptions(use_profile_defaults=False)
+
+        bookmark = create_bookmark_from_context(context, self.user, options)
+
+        self.assertFalse(bookmark.unread)
+        self.assertFalse(bookmark.shared)
+
+    def test_create_bookmark_from_context_with_fetch_metadata(self):
+        with patch.object(website_loader, "load_website_metadata") as mock_load:
+            mock_load.return_value = website_loader.WebsiteMetadata(
+                url="https://example.com/",
+                title="Website Title",
+                description="Website Description",
+                preview_image=None,
+            )
+
+            context = BookmarkCreateContext(url="https://example.com/")
+            options = BookmarkCreateOptions(fetch_metadata=True)
+
+            bookmark = create_bookmark_from_context(context, self.user, options)
+
+            self.assertEqual(bookmark.title, "Website Title")
+            self.assertEqual(bookmark.description, "Website Description")
+
+    def test_create_bookmark_from_context_metadata_does_not_override_user_title(self):
+        with patch.object(website_loader, "load_website_metadata") as mock_load:
+            mock_load.return_value = website_loader.WebsiteMetadata(
+                url="https://example.com/",
+                title="Website Title",
+                description="Website Description",
+                preview_image=None,
+            )
+
+            context = BookmarkCreateContext(
+                url="https://example.com/",
+                title="User Provided Title",
+            )
+            options = BookmarkCreateOptions(fetch_metadata=True)
+
+            bookmark = create_bookmark_from_context(context, self.user, options)
+
+            self.assertEqual(bookmark.title, "User Provided Title")
+            self.assertEqual(bookmark.description, "Website Description")
