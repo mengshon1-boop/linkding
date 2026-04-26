@@ -1,6 +1,7 @@
 {% extends "shared/layout.html" %}
 {% load static shared bookmarks %}
 {% block content %}
+  {% include 'shared/messages.html' %}
   <ld-bookmark-page {% if not bookmark_list.bulk_edit_enabled %}no-bulk-edit{% endif %}
                     class="bookmarks-page grid columns-md-1 {% if bookmark_list.collapse_side_panel %}collapse-side-panel{% endif %}">
     {# Bookmark list #}
