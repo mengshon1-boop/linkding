@@ -586,24 +586,25 @@ class BookmarksApiTestCase(LinkdingApiTestCase, BookmarkFactoryMixin):
 
         with patch.object(
             bookmarks.services.bookmarks,
-            "create_bookmark",
-            wraps=bookmarks.services.bookmarks.create_bookmark,
-        ) as mock_create_bookmark:
+            "create_bookmark_from_context",
+            wraps=bookmarks.services.bookmarks.create_bookmark_from_context,
+        ) as mock_create:
             data = {"url": "https://example.com/"}
             self.post(reverse("linkding:bookmark-list"), data, status.HTTP_201_CREATED)
 
-            mock_create_bookmark.assert_called_with(
-                ANY, "", self.get_or_create_test_user(), disable_html_snapshot=False
-            )
+            mock_create.assert_called_once()
+            call_args = mock_create.call_args
+            options = call_args[1]["options"] if "options" in call_args[1] else call_args[0][2]
+            self.assertFalse(options.disable_html_snapshot)
 
     def test_create_bookmark_does_not_create_html_snapshot_if_disabled(self):
         self.authenticate()
 
         with patch.object(
             bookmarks.services.bookmarks,
-            "create_bookmark",
-            wraps=bookmarks.services.bookmarks.create_bookmark,
-        ) as mock_create_bookmark:
+            "create_bookmark_from_context",
+            wraps=bookmarks.services.bookmarks.create_bookmark_from_context,
+        ) as mock_create:
             data = {"url": "https://example.com/"}
             self.post(
                 reverse("linkding:bookmark-list") + "?disable_html_snapshot",
@@ -611,9 +612,10 @@ class BookmarksApiTestCase(LinkdingApiTestCase, BookmarkFactoryMixin):
                 status.HTTP_201_CREATED,
             )
 
-            mock_create_bookmark.assert_called_with(
-                ANY, "", self.get_or_create_test_user(), disable_html_snapshot=True
-            )
+            mock_create.assert_called_once()
+            call_args = mock_create.call_args
+            options = call_args[1]["options"] if "options" in call_args[1] else call_args[0][2]
+            self.assertTrue(options.disable_html_snapshot)
 
     def test_create_bookmark_with_same_url_updates_existing_bookmark(self):
         self.authenticate()
@@ -803,6 +805,95 @@ class BookmarksApiTestCase(LinkdingApiTestCase, BookmarkFactoryMixin):
         bookmark = Bookmark.objects.first()
         self.assertEqual(bookmark.id, original_bookmark.id)
         self.assertEqual(bookmark.title, "Updated Title")
+
+    def test_create_bookmark_duplicate_url_minimal_payload_preserves_existing_fields(self):
+        self.authenticate()
+        original_bookmark = self.setup_bookmark(
+            url="https://example.com/",
+            title="Original Title",
+            description="Original Description",
+            notes="Original Notes",
+            unread=True,
+            shared=True,
+        )
+
+        data = {"url": "https://example.com/"}
+        self.post(reverse("linkding:bookmark-list") + "?disable_scraping", data, status.HTTP_201_CREATED)
+
+        self.assertEqual(Bookmark.objects.count(), 1)
+        bookmark = Bookmark.objects.first()
+        self.assertEqual(bookmark.id, original_bookmark.id)
+        self.assertEqual(bookmark.title, "Original Title")
+        self.assertEqual(bookmark.description, "Original Description")
+        self.assertEqual(bookmark.notes, "Original Notes")
+        self.assertTrue(bookmark.unread)
+        self.assertTrue(bookmark.shared)
+
+    def test_create_bookmark_duplicate_url_only_updates_explicit_fields(self):
+        self.authenticate()
+        original_bookmark = self.setup_bookmark(
+            url="https://example.com/",
+            title="Original Title",
+            description="Original Description",
+            notes="Original Notes",
+            unread=True,
+            shared=True,
+        )
+
+        data = {"url": "https://example.com/", "title": "New Title", "unread": False}
+        self.post(reverse("linkding:bookmark-list") + "?disable_scraping", data, status.HTTP_201_CREATED)
+
+        self.assertEqual(Bookmark.objects.count(), 1)
+        bookmark = Bookmark.objects.first()
+        self.assertEqual(bookmark.id, original_bookmark.id)
+        self.assertEqual(bookmark.title, "New Title")
+        self.assertEqual(bookmark.description, "Original Description")
+        self.assertEqual(bookmark.notes, "Original Notes")
+        self.assertFalse(bookmark.unread)
+        self.assertTrue(bookmark.shared)
+
+    def test_create_bookmark_duplicate_url_explicit_empty_string_overrides(self):
+        self.authenticate()
+        original_bookmark = self.setup_bookmark(
+            url="https://example.com/",
+            title="Original Title",
+            description="Original Description",
+        )
+
+        data = {"url": "https://example.com/", "title": "", "description": ""}
+        self.post(reverse("linkding:bookmark-list") + "?disable_scraping", data, status.HTTP_201_CREATED)
+
+        self.assertEqual(Bookmark.objects.count(), 1)
+        bookmark = Bookmark.objects.first()
+        self.assertEqual(bookmark.id, original_bookmark.id)
+        self.assertEqual(bookmark.title, "")
+        self.assertEqual(bookmark.description, "")
+
+    def test_create_bookmark_duplicate_url_metadata_fetch_only_fills_empty_fields(self):
+        self.authenticate()
+        original_bookmark = self.setup_bookmark(
+            url="https://example.com/",
+            title="Original Title",
+            description="Original Description",
+            notes="Original Notes",
+        )
+
+        with patch.object(website_loader, "load_website_metadata") as mock_load:
+            mock_load.return_value = WebsiteMetadata(
+                url="https://example.com/",
+                title="Website Title",
+                description="Website Description",
+                preview_image=None,
+            )
+            data = {"url": "https://example.com/"}
+            self.post(reverse("linkding:bookmark-list"), data, status.HTTP_201_CREATED)
+
+        self.assertEqual(Bookmark.objects.count(), 1)
+        bookmark = Bookmark.objects.first()
+        self.assertEqual(bookmark.id, original_bookmark.id)
+        self.assertEqual(bookmark.title, "Original Title")
+        self.assertEqual(bookmark.description, "Original Description")
+        self.assertEqual(bookmark.notes, "Original Notes")
 
     def test_create_bookmark_deduplicates_tags(self):
         self.authenticate()

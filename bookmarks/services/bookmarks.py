@@ -14,9 +14,9 @@ logger = logging.getLogger(__name__)
 @dataclass
 class BookmarkCreateContext:
     url: str
-    title: str = ""
-    description: str = ""
-    notes: str = ""
+    title: Optional[str] = None
+    description: Optional[str] = None
+    notes: Optional[str] = None
     is_archived: bool = False
     unread: Optional[bool] = None
     shared: Optional[bool] = None
@@ -57,14 +57,25 @@ def _create_bookmark_internal(
     current_user: User,
     disable_html_snapshot: bool = False,
     fetch_metadata: bool = False,
+    context: Optional[BookmarkCreateContext] = None,
 ):
     existing_bookmark: Bookmark = Bookmark.query_existing(
         current_user, bookmark.url
     ).first()
 
     if existing_bookmark is not None:
-        _merge_bookmark_data(bookmark, existing_bookmark)
+        if context is not None:
+            _apply_context_to_bookmark(context, existing_bookmark)
+        else:
+            _merge_bookmark_data(bookmark, existing_bookmark)
         return update_bookmark(existing_bookmark, tag_string, current_user)
+
+    if bookmark.title is None:
+        bookmark.title = ""
+    if bookmark.description is None:
+        bookmark.description = ""
+    if bookmark.notes is None:
+        bookmark.notes = ""
 
     bookmark.owner = current_user
     if not bookmark.date_added:
@@ -97,6 +108,19 @@ def create_bookmark_from_context(
     if options is None:
         options = BookmarkCreateOptions()
 
+    context_for_merge = BookmarkCreateContext(
+        url=context.url,
+        title=context.title,
+        description=context.description,
+        notes=context.notes,
+        is_archived=context.is_archived,
+        unread=context.unread,
+        shared=context.shared,
+        tag_names=list(context.tag_names),
+        date_added=context.date_added,
+        date_modified=context.date_modified,
+    )
+
     if options.use_profile_defaults:
         _apply_profile_defaults(context, current_user)
     else:
@@ -109,9 +133,9 @@ def create_bookmark_from_context(
 
     bookmark = Bookmark(
         url=context.url,
-        title=context.title,
-        description=context.description,
-        notes=context.notes,
+        title=context.title if context.title is not None else "",
+        description=context.description if context.description is not None else "",
+        notes=context.notes if context.notes is not None else "",
         is_archived=context.is_archived,
         unread=context.unread,
         shared=context.shared,
@@ -128,6 +152,7 @@ def create_bookmark_from_context(
         current_user,
         disable_html_snapshot=options.disable_html_snapshot,
         fetch_metadata=options.fetch_metadata,
+        context=context_for_merge,
     )
 
 
@@ -318,6 +343,19 @@ def _merge_bookmark_data(from_bookmark: Bookmark, to_bookmark: Bookmark):
     to_bookmark.notes = from_bookmark.notes
     to_bookmark.unread = from_bookmark.unread
     to_bookmark.shared = from_bookmark.shared
+
+
+def _apply_context_to_bookmark(context: BookmarkCreateContext, bookmark: Bookmark):
+    if context.title is not None:
+        bookmark.title = context.title
+    if context.description is not None:
+        bookmark.description = context.description
+    if context.notes is not None:
+        bookmark.notes = context.notes
+    if context.unread is not None:
+        bookmark.unread = context.unread
+    if context.shared is not None:
+        bookmark.shared = context.shared
 
 
 def _update_bookmark_tags(bookmark: Bookmark, tag_string: str, user: User):

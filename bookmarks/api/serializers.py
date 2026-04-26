@@ -142,17 +142,21 @@ class BookmarkSerializer(serializers.ModelSerializer):
 
         context = BookmarkCreateContext(
             url=validated_data["url"],
-            title=validated_data.get("title", ""),
-            description=validated_data.get("description", ""),
-            notes=validated_data.get("notes", ""),
-            is_archived=validated_data.get("is_archived", False),
             tag_names=tag_names,
         )
 
+        if self._is_field_explicitly_provided("title"):
+            context.title = validated_data.get("title", "")
+        if self._is_field_explicitly_provided("description"):
+            context.description = validated_data.get("description", "")
+        if self._is_field_explicitly_provided("notes"):
+            context.notes = validated_data.get("notes", "")
+        if self._is_field_explicitly_provided("is_archived"):
+            context.is_archived = validated_data.get("is_archived", False)
         if self._is_field_explicitly_provided("unread"):
-            context.unread = validated_data["unread"]
+            context.unread = validated_data.get("unread", False)
         if self._is_field_explicitly_provided("shared"):
-            context.shared = validated_data["shared"]
+            context.shared = validated_data.get("shared", False)
 
         if "date_added" in validated_data:
             context.date_added = validated_data["date_added"]
